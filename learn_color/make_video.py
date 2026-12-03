@@ -46,10 +46,10 @@ def shadow_paste(canvas_im, img, xy, blur=12):
 
 # ---------- scene 1: the sheet gets colored in ----------
 
-def coloring_scene(duration):
-    n, skill = 1, "add10"
+def coloring_scene(duration, skill="add10", n=1, pictures=None, coarse=False, title=("SOLVE IT.", "COLOR IT!"),
+                   solved=("The picture only comes out", "right when the math is right")):
     Wl, Hl = letter
-    pic = cbc.prepare(MB.PICTURES[n - 1], Wl, Hl)
+    pic = cbc.prepare((pictures or MB.PICTURES)[n - 1], Wl, Hl, coarse=coarse)
     st = cbc.worksheet(canvas.Canvas(io.BytesIO(), pagesize=letter), pic, skill, n, Wl, Hl, "x")  # same answers
     ph = 1000
     z = ph / Hl
@@ -93,7 +93,7 @@ def coloring_scene(duration):
         rx = px + pw + 120
         cx = (rx + VW - 60) // 2
         f = KL.lucky(110)
-        for k, line in enumerate(["SOLVE IT.", "COLOR IT!"]):
+        for k, line in enumerate(title):
             w = d.textlength(line, font=f)
             d.text((cx - w / 2, 70 + k * 120), line, font=f, fill=(YELLOW, WHITE)[k], stroke_width=10, stroke_fill=NAVY)
         cur = next((w for w in windows if w[0] <= t < w[1]), None)
@@ -102,8 +102,10 @@ def coloring_scene(duration):
             a = ease((t - cur[0]) / 0.25)
             card_y = 420 + int(30 * (1 - a))
             d.rounded_rectangle([rx, card_y, VW - 60, card_y + 330], 36, fill=WHITE, outline=NAVY, width=6)
-            prob = f"{examples[ci]} = {st['answers'][ci]}"
+            prob = examples[ci] if skill in cbc.WORD_SKILLS else f"{examples[ci]} = {st['answers'][ci]}"
             fp = KL.lucky(96)
+            while d.textlength(prob, font=fp) > VW - 60 - rx - 60:
+                fp = KL.lucky(fp.size - 4)
             d.text((cx - d.textlength(prob, font=fp) / 2, card_y + 40), prob, font=fp, fill=NAVY)
             col = tuple(int(v) for v in pic["palette"][ci])
             name = cbc.CRAYONS[ci][0]
@@ -117,7 +119,7 @@ def coloring_scene(duration):
             a = ease((t - t_end) / 0.3)
             KL.pill(im, "MYSTERY SOLVED!", cx, 470 + int(40 * (1 - a)), fill=RED, size=64)
             fb = KL.body(46)
-            for k, line in enumerate(["The picture only comes out", "right when the math is right"]):
+            for k, line in enumerate(solved):
                 d.text((cx - d.textlength(line, font=fb) / 2, 640 + k * 64), line, font=fb, fill=NAVY)
         return np.asarray(im)
     return render
@@ -125,10 +127,12 @@ def coloring_scene(duration):
 
 # ---------- scene 2: 4 levels ----------
 
-def levels_scene(duration):
+MATH_LABELS = [("add10", "ADDITION", RED), ("sub10", "SUBTRACTION", BLUE), ("mult", "MULTIPLICATION", GREEN),
+               ("div", "DIVISION", (131, 56, 236))]
+
+
+def levels_scene(duration, labels=MATH_LABELS):
     bg = background(42)
-    labels = [("add10", "ADDITION", RED), ("sub10", "SUBTRACTION", BLUE), ("mult", "MULTIPLICATION", GREEN),
-              ("div", "DIVISION", (131, 56, 236))]
     pages = [KL.paper(L.page_img(L.LEVEL_PDF[s], 2, 640)) for s, _, _ in labels]
 
     def render(t):
@@ -151,11 +155,11 @@ def levels_scene(duration):
 
 # ---------- scene 3: 10 pictures ----------
 
-def pictures_scene(duration):
+def pictures_scene(duration, skill="add10"):
     bg = background(43)
     thumbs = []
     for k in range(10):
-        c = L.colored("add10", k + 1, 640)
+        c = L.colored(skill, k + 1, 640)
         c = c.crop((0, int(c.height * 0.14), c.width, int(c.height * 0.84))).resize((300, 300 * 448 // 494))
         thumbs.append(KL.paper(c))
 
@@ -179,7 +183,12 @@ def pictures_scene(duration):
 
 # ---------- scene 4: end card ----------
 
-def end_card(duration):
+MATH_END = (("COLOR BY CODE", "MATH"), ["40 self-checking worksheets  ·  4 levels",
+                                          "Addition · Subtraction · Multiplication · Division",
+                                          "Answer keys  ·  US Letter + A4  ·  instant download"])
+
+
+def end_card(duration, text=MATH_END):
     bg = background(44)
 
     def render(t):
@@ -187,22 +196,22 @@ def end_card(duration):
         d = ImageDraw.Draw(im)
         a = ease(t / 0.4)
         f = KL.lucky(130)
-        for k, (line, col) in enumerate([("COLOR BY CODE", YELLOW), ("MATH", WHITE)]):
+        for k, (line, col) in enumerate(zip(text[0], (YELLOW, WHITE))):
             d.text((VW / 2 - d.textlength(line, font=f) / 2, 150 + k * 150 - int(30 * (1 - a))), line, font=f,
                    fill=col, stroke_width=11, stroke_fill=NAVY)
         fb = KL.body(58)
-        for k, line in enumerate(["40 self-checking worksheets  ·  4 levels",
-                                  "Addition · Subtraction · Multiplication · Division",
-                                  "Answer keys  ·  US Letter + A4  ·  instant download"]):
+        for k, line in enumerate(text[1]):
             if t > 0.25 + k * 0.2:
                 d.text((VW / 2 - d.textlength(line, font=fb) / 2, 520 + k * 95), line, font=fb, fill=NAVY)
         return np.asarray(im)
     return render
 
 
-def build():
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    scenes = [(7.2, coloring_scene(7.2)), (2.8, levels_scene(2.8)), (2.6, pictures_scene(2.6)), (2.2, end_card(2.2))]
+def build(scenes=None, out=None):
+    out = out or OUT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scenes = scenes or [(7.2, coloring_scene(7.2)), (2.8, levels_scene(2.8)), (2.6, pictures_scene(2.6)),
+                        (2.2, end_card(2.2))]
     starts, t0 = [], 0.0
     for dur, _ in scenes:
         starts.append(t0)
@@ -213,7 +222,7 @@ def build():
     ff = imageio_ffmpeg.get_ffmpeg_exe()
     proc = subprocess.Popen([ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{VW}x{VH}", "-r", str(FPS),
                              "-i", "-", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
-                             "-preset", "medium", "-movflags", "+faststart", str(OUT)],
+                             "-preset", "medium", "-movflags", "+faststart", str(out)],
                             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for fr in range(n):
         T = fr / FPS
@@ -227,17 +236,17 @@ def build():
         proc.stdin.write(np.ascontiguousarray(frame.astype(np.uint8)).tobytes())
     proc.stdin.close()
     proc.wait()
-    print(OUT, f"{OUT.stat().st_size / 1e6:.1f} MB", flush=True)
+    print(out, f"{out.stat().st_size / 1e6:.1f} MB", flush=True)
 
 
-def upload():
+def upload(video=None, state_dir=None, name="color by code math"):
     import etsy_api as e
+    video = video or OUT
     sid = e.get_token()["shop_id"]
-    lid = json.loads((L.OUT / "uploaded.json").read_text())["listing_id"]
+    lid = json.loads(((state_dir or L.OUT) / "uploaded.json").read_text())["listing_id"]
     for v in e.request("GET", f"/listings/{lid}/videos")["results"]:
         e.request("DELETE", f"/shops/{sid}/listings/{lid}/videos/{v['video_id']}")
-    e.request("POST", f"/shops/{sid}/listings/{lid}/videos", form={"name": "color by code math"},
-              files={"video": OUT})
+    e.request("POST", f"/shops/{sid}/listings/{lid}/videos", form={"name": name}, files={"video": video})
     print(f"video uploaded to draft {lid}", flush=True)
 
 

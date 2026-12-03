@@ -182,18 +182,19 @@ def p_included(out):
     save_jpg(cv.convert("RGB"), out)
 
 
-def p_benefits(out):
+def p_benefits(out, skill="mult", n=5, left=None, right=None,
+               banner="STUDY + COLOR = LEARNING THAT FEELS LIKE PLAY"):
     """What children get out of it, around a half-colored sheet."""
     from PIL import ImageFont
     sym = lambda size: ImageFont.truetype("C:/Windows/Fonts/seguisym.ttf", size)
     cv = wood_bg(29)
     headline(cv, ["LEARN WHILE THEY COLOR"], 40, [140], [YELLOW])
-    pg = colored("mult", 5, 1480, frac=0.58)
+    pg = colored(skill, n, 1480, frac=0.58)
     put(cv, paper(pg), (W // 2 - pg.width // 2, 290), angle=-1.5)
-    left = [("+\u00d7", "lucky", "MATH FACT FLUENCY", ["Dozens of math facts", "practiced on every page"], RED),
+    left = left or [("+\u00d7", "lucky", "MATH FACT FLUENCY", ["Dozens of math facts", "practiced on every page"], RED),
             ("\U0001F50D", "sym", "THINKING SKILLS", ["Solve, match the key,", "discover the picture"], BLUE),
             ("\U0001F4A1", "sym", "MEMORY", ["Repetition helps", "math facts stick"], GREEN)]
-    right = [("\U0001F3AF", "sym", "FOCUS & PATIENCE", ["Calm, steady work,", "one space at a time"], (131, 56, 236)),
+    right = right or [("\U0001F3AF", "sym", "FOCUS & PATIENCE", ["Calm, steady work,", "one space at a time"], (131, 56, 236)),
              ("\u270e", "sym", "FINE MOTOR SKILLS", ["Coloring inside the lines", "builds hand control"], (244, 140, 50)),
              ("\u2713", "sym", "CONFIDENCE", ["A wrong color shows a", "mistake kids can fix"], RED)]
     d = ImageDraw.Draw(cv)
@@ -219,7 +220,7 @@ def p_benefits(out):
                 size -= 1
             for j, ln in enumerate(lines):
                 d.text((tx, y + 170 + j * 58), ln, font=body(size), fill=(70, 70, 70))
-    pill(cv, "STUDY + COLOR = LEARNING THAT FEELS LIKE PLAY", W / 2, 1810, fill=NAVY, size=52)
+    pill(cv, banner, W / 2, 1810, fill=NAVY, size=52)
     save_jpg(cv.convert("RGB"), out)
 
 

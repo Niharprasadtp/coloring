@@ -31,19 +31,45 @@ from cbn.layout import MM2_PER_PT2                      # noqa: E402
 FONT = "Helvetica-Bold"
 MIN_FONT, MAX_FONT = 6.5, 11.0
 MIN_AREA, MIN_RADIUS = 12.0, 3.0      # mm2 / pt: smaller spaces merge away; spaces too small for a problem come pre-colored
+WORD_AREA, WORD_RADIUS = 30.0, 4.5    # sight-word sheets: words are wider than sums, so fewer, bigger spaces
 SKILLS = {
     "add10": "Addition to 10",
     "sub10": "Subtraction within 10",
     "mult": "Multiplication",
     "div": "Division",
+    "dolch_pp": "Sight Words: Pre-Primer",
+    "dolch_p": "Sight Words: Primer",
+    "dolch_1": "Sight Words: 1st Grade",
+    "dolch_2": "Sight Words: 2nd Grade",
 }
 MINUS, TIMES, DIVIDE = "−", "×", "÷"
+
+# Dolch sight-word lists (1948, public domain). Color words (red, blue, yellow, black, brown, white, green)
+# are left out: they would clash with the crayon names printed in the key.
+DOLCH = {
+    "dolch_pp": "a and away big can come down find for funny go help here I in is it jump little look make me "
+                "my not one play run said see the three to two up we where you",
+    "dolch_p": "all am are at ate be but came did do eat four get good have he into like must new no now on our "
+               "out please pretty ran ride saw say she so soon that there they this too under want was well "
+               "went what who will with yes",
+    "dolch_1": "after again an any as ask by could every fly from give going had has her him his how just know "
+               "let live may of old once open over put round some stop take thank them then think walk were when",
+    "dolch_2": "always around because been before best both buy call cold does don't fast first five found gave "
+               "goes its made many off or pull read right sing sit sleep tell their these those upon us use very "
+               "wash which why wish work would write your",
+}
+WORD_SKILLS = set(DOLCH)
 
 
 # ---------- math ----------
 
-def answer_set(skill: str, n: int, rng: random.Random) -> list[int]:
-    """n different answers, one per color."""
+def answer_set(skill: str, n: int, rng: random.Random) -> list:
+    """n different answers, one per color (numbers for math, words for sight words)."""
+    if skill in WORD_SKILLS:
+        words = DOLCH[skill].split()
+        if n > len(words):
+            raise SystemExit(f"{n} colors but only {len(words)} words for {skill}")
+        return rng.sample(words, n)
     pool = {"add10": range(2, 11), "sub10": range(1, 10), "div": range(2, 11),
             "mult": [6, 8, 10, 12, 14, 15, 16, 18, 20, 21, 24, 27, 28, 30, 32, 35, 36, 40, 42, 45, 48]}[skill]
     pool = list(pool)
@@ -54,7 +80,9 @@ def answer_set(skill: str, n: int, rng: random.Random) -> list[int]:
     return sorted(rng.sample(pool, n))
 
 
-def problem(skill: str, ans: int, rng: random.Random) -> str:
+def problem(skill: str, ans, rng: random.Random) -> str:
+    if skill in WORD_SKILLS:
+        return ans                                   # the space shows the word itself
     if skill == "add10":
         a = rng.randint(1, ans - 1) if ans > 1 else 0
         return f"{a}+{ans - a}"
@@ -182,12 +210,13 @@ def draw_outlines(c, pic, ox, oy, s, width=0.7):
 _CACHE: dict = {}
 
 
-def prepare(image: Path, W: float, H: float, k: int = 12, seed: int = 1) -> dict:
+def prepare(image: Path, W: float, H: float, k: int = 12, seed: int = 1, coarse: bool = False) -> dict:
     """Analyse a picture once for this page size (cached; the same for every skill)."""
-    key = (str(image), W, H, k, seed)
+    key = (str(image), W, H, k, seed, coarse)
     if key not in _CACHE:
         box = (36, 150, W - 72, H - 150 - 132)          # x, y, w, h of the picture area
-        pic = analyse(image, k, lambda w, h: min(box[2] / w, box[3] / h), MIN_AREA, MIN_RADIUS, seed)
+        area, radius = (WORD_AREA, WORD_RADIUS) if coarse else (MIN_AREA, MIN_RADIUS)
+        pic = analyse(image, k, lambda w, h: min(box[2] / w, box[3] / h), area, radius, seed)
         s = pic["scale"]
         pic["dw"], pic["dh"] = pic["w"] * s, pic["h"] * s
         pic["ox"] = box[0] + (box[2] - pic["dw"]) / 2
@@ -221,6 +250,37 @@ def fit_font(text, font, max_w, max_size):
     return min(max_size, max_w / pdfmetrics.stringWidth(text, font, 1))
 
 
+def fit_word(pic, m, region, text):
+    """Largest font size (pt) at which `text` fits inside its space on a horizontal band through the spot,
+    and the x (image px) to center it on. Returns (0, x) when it does not fit even at MIN_FONT."""
+    rid, s = pic["region_ids"], pic["scale"]
+    h, w = rid.shape
+    y0, x0 = int(m.y), int(m.x)
+    row = rid[y0] == region
+    if not row[x0]:
+        return 0.0, m.x
+    left = x0 - (np.flatnonzero(~row[:x0])[-1] + 1 if (~row[:x0]).any() else 0)
+    right = (np.flatnonzero(~row[x0:])[0] if (~row[x0:]).any() else w - x0) - 1
+    cx = x0 + (right - left) / 2                     # middle of the space on this row
+    per_pt = pdfmetrics.stringWidth(text, FONT, 1)
+    size = MAX_FONT
+    while size >= MIN_FONT:
+        half_h = int(np.ceil(size * 0.42 / s))       # cap height + margin, in px
+        need = per_pt * size / s / 2 / 0.9            # half text width + 10% margin, in px
+        ok = True
+        icx = int(round(cx))
+        for yy in range(max(0, y0 - half_h), min(h, y0 + half_h + 1)):
+            r = rid[yy]
+            a, b = int(np.floor(icx - need)), int(np.ceil(icx + need))
+            if a < 0 or b >= w or not (r[a:b + 1] == region).all():
+                ok = False
+                break
+        if ok:
+            return size, cx
+        size -= 0.5
+    return 0.0, cx
+
+
 def worksheet(c, pic, skill: str, seed: int, W: float, H: float, head: str, page_label=None) -> dict:
     """Draw one worksheet page and verify it. Returns the answers for the answer key."""
     s, ox, oy = pic["scale"], pic["ox"], pic["oy"]
@@ -228,18 +288,40 @@ def worksheet(c, pic, skill: str, seed: int, W: float, H: float, head: str, page
     pal, used, markers, mrid = pic["palette"], pic["used"], pic["markers"], pic["marker_rid"]
     blank = {WHITE_IDX} & set(used)
     coded = [ci for ci in used if ci not in blank]
-    answers = dict(zip(coded, rng.sample(answer_set(skill, len(coded), rng), len(coded))))
-
-    header(c, W, H, head, "Solve each problem. Find the answer in the color key and color the space with that color.",
+    words = skill in WORD_SKILLS
+    if words:
+        # shortest words go to the colors whose spaces are tightest, so fewer spaces end up pre-colored
+        room = {}
+        for i, m in enumerate(markers):
+            if m.color in coded:
+                room.setdefault(m.color, []).append(m.radius)
+        tight_first = sorted(coded, key=lambda ci: np.median(room.get(ci, [0])))
+        short_first = sorted(answer_set(skill, len(coded), rng), key=lambda w: pdfmetrics.stringWidth(w, FONT, 1))
+        answers = dict(zip(tight_first, short_first))
+    else:
+        answers = dict(zip(coded, rng.sample(answer_set(skill, len(coded), rng), len(coded))))
+    instruction = ("Read each word. Find it in the color key and color the space with that color." if words else
+                   "Solve each problem. Find the answer in the color key and color the space with that color.")
+    header(c, W, H, head, instruction,
            page_label)
     texts = {i: problem(skill, answers[m.color], rng) for i, m in enumerate(markers) if m.color not in blank}
-    best = {}
+    # where each problem goes and how big: math uses the clear circle around the spot; words (wide, short)
+    # use the real horizontal room in the space and may slide sideways to its middle
+    place = {}
     for i, m in enumerate(markers):
-        if mrid[i] not in best or m.radius > markers[best[mrid[i]]].radius:
-            best[mrid[i]] = i
-    # a space whose best spot cannot hold a readable problem comes pre-colored
-    prefill = {r for r, i in best.items()
-               if i in texts and 2 * markers[i].radius * s * 0.92 / pdfmetrics.stringWidth(texts[i], FONT, 1) < MIN_FONT}
+        if i not in texts:
+            continue
+        if words:
+            band = fit_word(pic, m, mrid[i], texts[i])
+            circle = min(MAX_FONT, 2 * m.radius * s * 0.92 / pdfmetrics.stringWidth(texts[i], FONT, 1))
+            place[i] = band if band[0] >= circle else (circle, m.x)
+        else:
+            place[i] = (min(MAX_FONT, 2 * m.radius * s * 0.92 / pdfmetrics.stringWidth(texts[i], FONT, 1)), m.x)
+    biggest = {}
+    for i, (size, _) in place.items():
+        biggest[mrid[i]] = max(biggest.get(mrid[i], 0), size)
+    # a space where no spot can hold a readable problem comes pre-colored
+    prefill = {r for r, size in biggest.items() if size < MIN_FONT}
     layer = np.zeros((pic["h"], pic["w"], 4), np.uint8)
     mask = np.isin(pic["region_ids"], list(prefill))
     layer[mask, :3] = pal[pic["labels"][mask]]
@@ -248,15 +330,27 @@ def worksheet(c, pic, skill: str, seed: int, W: float, H: float, head: str, page
     draw_details(c, pic, ox, oy, s)
     draw_outlines(c, pic, ox, oy, s)
     problems = []
-    for i, m in enumerate(markers):
-        if i not in texts or mrid[i] in prefill:
+    drawn, has_text = [], set()
+    # biggest first, so each space keeps its best copy; an extra copy that would overlap one already
+    # printed (words slide to the middle of their space, so two copies can meet) is skipped
+    for i in sorted(place, key=lambda i: -place[i][0]):
+        m = markers[i]
+        if mrid[i] in prefill:
             continue
-        size = min(MAX_FONT, 2 * m.radius * s * 0.92 / pdfmetrics.stringWidth(texts[i], FONT, 1))
+        size, cx = place[i]
         if size < MIN_FONT:          # extra copy in a cramped corner: skip, the space has a bigger one
             continue
+        half = pdfmetrics.stringWidth(texts[i], FONT, size) / 2 + 2
+        x, y = ox + cx * s, oy - m.y * s
+        box = (x - half, y - size * 0.55, x + half, y + size * 0.55)
+        clash = any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in drawn)
+        if clash and mrid[i] in has_text:
+            continue
+        drawn.append(box)
+        has_text.add(mrid[i])
         c.setFillColor(black)
         c.setFont(FONT, size)
-        c.drawCentredString(ox + m.x * s, oy - m.y * s - size * 0.35, texts[i])
+        c.drawCentredString(ox + cx * s, oy - m.y * s - size * 0.35, texts[i])
         problems.append((texts[i], m.color, mrid[i]))
     # color key
     c.setFont("Helvetica-Bold", 12)
@@ -271,7 +365,9 @@ def worksheet(c, pic, skill: str, seed: int, W: float, H: float, head: str, page
         c.roundRect(x, y - 6, 40, 24, 5, stroke=1, fill=1)
         c.setFillColor(black)
         c.setFont("Helvetica-Bold", 16)
-        c.drawString(x + 48, y + 3, f"= {answers[ci]}")
+        label = str(answers[ci]) if words else f"= {answers[ci]}"
+        c.setFont("Helvetica-Bold", fit_font(label, "Helvetica-Bold", cw - 54, 16))
+        c.drawString(x + 48, y + 3, label)
         c.setFont("Helvetica", 8)
         c.drawString(x + 48, y - 7, CRAYONS[ci][0])
     if blank:
@@ -279,7 +375,7 @@ def worksheet(c, pic, skill: str, seed: int, W: float, H: float, head: str, page
         c.drawRightString(W - 36, 128, "Spaces with no problem: leave white.")
 
     # verify: every problem solves to its color's answer; every coded space has a problem or comes pre-colored
-    bad = [t for t, ci, _ in problems if solve(t) != answers[ci]]
+    bad = [t for t, ci, _ in problems if (t != answers[ci] if words else solve(t) != answers[ci])]
     coded_regions = {mrid[i] for i, m in enumerate(markers) if m.color not in blank}
     missing = coded_regions - {r for _, _, r in problems} - prefill
     if bad or missing:
